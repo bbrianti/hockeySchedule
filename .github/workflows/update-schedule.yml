@@ -35,10 +35,7 @@ jobs:
       - name: Generate schedule files
         env:
           SPORDLE_API_KEY: ${{ secrets.SPORDLE_API_KEY }}
-        run: |
-          python test.py
-          mkdir -p _site
-          cp index.html schedule.ics _site/
+        run: python test.py
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

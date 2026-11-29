@@ -3,14 +3,26 @@ from datetime import date, datetime, timedelta, timezone
 import html
 import json
 import os
+from pathlib import Path
 import urllib.parse
 import urllib.request
 from typing import Any
 
 BASE_URL = "https://pub-api.play.spordle.com/api/sp"
-TEAM_ID = 185735
-OFFICE_ID = 5922
-TEAM_NAME = "BARONS PIERREFONDS"
+TEAMS = [
+    {
+        "slug": "u13b",
+        "team_id": 185735,
+        "office_id": 5922,
+        "name": "BARONS PIERREFONDS (U13 B)",
+    },
+    {
+        "slug": "u11b",
+        "team_id": 182188,
+        "office_id": 5922,
+        "name": "BARONS PIERREFONDS (U11 B)",
+    },
+]
 
 
 def _build_headers() -> dict[str, str]:
@@ -107,7 +119,7 @@ def _extract_venue(surface: dict[str, Any]) -> tuple[str, str]:
 def normalize_schedule(
     games: list[dict[str, Any]],
     practices: list[dict[str, Any]],
-    team_id: int = TEAM_ID,
+    team_id: int,
     upcoming_only: bool = True,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
@@ -392,6 +404,7 @@ def render_html(items: list[dict[str, Any]], team_name: str, updated_at: str) ->
 <body>
   <header>
     <div class="container">
+      <p style="margin-bottom:0.4rem;"><a href="../" style="color:#93c5fd;text-decoration:none;">&larr; All Teams</a></p>
       <h1>{safe_team}</h1>
       <p>Upcoming Games &amp; Practices &middot; Updated {safe_updated} &middot; <a href="schedule.ics" style="color:#93c5fd;">Subscribe (.ics)</a></p>
     </div>
@@ -585,7 +598,7 @@ def _format_ics_utc(iso_str: str) -> str:
     return dt.strftime("%Y%m%dT%H%M%SZ")
 
 
-def render_ics(items: list[dict[str, Any]], team_name: str) -> str:
+def render_ics(items: list[dict[str, Any]], team_name: str, team_id: int) -> str:
     """Render normalized schedule items as an RFC 5545 iCalendar (.ics) feed."""
     dtstamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = [
@@ -607,7 +620,7 @@ def render_ics(items: list[dict[str, Any]], team_name: str) -> str:
             continue
 
         kind = item.get("kind") or "event"
-        uid = f"spordle-{kind}-{item.get('id')}@hockeyschedule"
+        uid = f"spordle-{team_id}-{kind}-{item.get('id')}@hockeyschedule"
         summary_prefix = "Game: " if kind == "game" else "Practice: "
         summary = f"{summary_prefix}{item.get('title') or ''}"
 
@@ -644,13 +657,66 @@ def render_ics(items: list[dict[str, Any]], team_name: str) -> str:
     return "\r\n".join(_ics_fold(line) for line in lines) + "\r\n"
 
 
-def save_outputs(
-    games: list[dict[str, Any]],
-    practices: list[dict[str, Any]],
+def render_landing_html(teams: list[dict[str, Any]], updated_at: str) -> str:
+    cards = []
+    for t in teams:
+        slug = html.escape(t["slug"])
+        name = html.escape(t["name"])
+        count = t["count"]
+        cards.append(
+            f"""
+            <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:1.25rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0 0 0.25rem;font-size:1.1rem;">{name}</h2>
+                <div style="color:#6b7280;font-size:0.9rem;">{count} upcoming events</div>
+              </div>
+              <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+                <a href="{slug}/" style="background:#0f172a;color:#fff;text-decoration:none;padding:0.5rem 0.9rem;border-radius:8px;font-size:0.9rem;font-weight:500;">View Schedule</a>
+                <a href="{slug}/schedule.ics" style="background:#eff6ff;color:#1d4ed8;text-decoration:none;padding:0.5rem 0.9rem;border-radius:8px;font-size:0.9rem;font-weight:500;border:1px solid #bfdbfe;">Calendar (.ics)</a>
+              </div>
+            </div>
+            """
+        )
+
+    safe_updated = html.escape(updated_at)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hockey Schedules</title>
+</head>
+<body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f6f9;color:#111827;line-height:1.5;">
+  <header style="background:#0f172a;color:#fff;padding:1.75rem 1rem;">
+    <div style="max-width:760px;margin:0 auto;">
+      <h1 style="margin:0 0 0.25rem;font-size:1.5rem;">Hockey Schedules</h1>
+      <p style="margin:0;color:#cbd5e1;font-size:0.9rem;">Updated {safe_updated}</p>
+    </div>
+  </header>
+  <main style="max-width:760px;margin:1.5rem auto;padding:0 1rem;display:flex;flex-direction:column;gap:0.85rem;">
+    {''.join(cards)}
+  </main>
+</body>
+</html>
+"""
+
+
+def save_team_outputs(
+    team: dict[str, Any],
     combined: list[dict[str, Any]],
+    site_dir: Path,
+    updated_at: str,
 ) -> None:
-    with open("spordle_raw.json", "w", encoding="utf-8") as f:
-        json.dump({"games": games, "practices": practices}, f, indent=2, ensure_ascii=False)
+    slug = team["slug"]
+    team_dir = site_dir / slug
+    team_dir.mkdir(parents=True, exist_ok=True)
+
+    page_html = render_html(combined, team["name"], updated_at)
+    (team_dir / "index.html").write_text(page_html, encoding="utf-8")
+
+    ics_content = render_ics(combined, team["name"], team["team_id"])
+    with open(team_dir / "schedule.ics", "w", encoding="utf-8", newline="") as f:
+        f.write(ics_content)
 
     fieldnames = [
         "kind",
@@ -668,32 +734,34 @@ def save_outputs(
         "surface",
         "notes",
     ]
-    with open("spordle_schedule.csv", "w", newline="", encoding="utf-8") as f:
+    with open(f"spordle_schedule_{slug}.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(combined)
-
-    updated_at = datetime.now().strftime("%Y-%m-%d %I:%M %p")
-    page_html = render_html(combined, TEAM_NAME, updated_at)
-    with open("index.html", "w", encoding="utf-8") as f:
-        f.write(page_html)
-
-    ics_content = render_ics(combined, TEAM_NAME)
-    with open("schedule.ics", "w", encoding="utf-8", newline="") as f:
-        f.write(ics_content)
 
 
 if __name__ == "__main__":
     today = date.today()
     start_date = today.isoformat()
     end_date = (today + timedelta(days=150)).isoformat()
+    updated_at = datetime.now().strftime("%Y-%m-%d %I:%M %p")
 
-    games = fetch_games(TEAM_ID, start_date, end_date)
-    practices = fetch_practices(TEAM_ID, OFFICE_ID, start_date, end_date)
-    combined = normalize_schedule(games, practices, TEAM_ID, upcoming_only=True)
+    site_dir = Path("_site")
+    site_dir.mkdir(parents=True, exist_ok=True)
 
-    save_outputs(games, practices, combined)
-    print(
-        f"Fetched {len(games)} games and {len(practices)} practices "
-        f"({len(combined)} upcoming) -> index.html, schedule.ics, spordle_raw.json & spordle_schedule.csv"
+    summaries: list[dict[str, Any]] = []
+    for team in TEAMS:
+        games = fetch_games(team["team_id"], start_date, end_date)
+        practices = fetch_practices(team["team_id"], team["office_id"], start_date, end_date)
+        combined = normalize_schedule(games, practices, team["team_id"], upcoming_only=True)
+        save_team_outputs(team, combined, site_dir, updated_at)
+        summaries.append({**team, "count": len(combined)})
+        print(
+            f"[{team['slug']}] Fetched {len(games)} games and {len(practices)} practices "
+            f"({len(combined)} upcoming) -> _site/{team['slug']}/"
+        )
+
+    (site_dir / "index.html").write_text(
+        render_landing_html(summaries, updated_at), encoding="utf-8"
     )
+    print(f"Generated landing page -> _site/index.html")

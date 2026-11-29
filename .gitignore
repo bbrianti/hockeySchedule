@@ -3,5 +3,5 @@ _site/
 index.html
 schedule.ics
 spordle_raw.json
-spordle_schedule.csv
+spordle_schedule*.csv
 __pycache__/

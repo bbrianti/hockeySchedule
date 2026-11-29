@@ -1,0 +1,7 @@
+.env
+_site/
+index.html
+schedule.ics
+spordle_raw.json
+spordle_schedule.csv
+__pycache__/
